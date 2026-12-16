@@ -1,0 +1,7 @@
+{
+  "identifier": "remote-pages",
+  "windows": ["main"],
+  "webviews": ["content"],
+  "remote": { "urls": ["https://*", "http://*"] },
+  "permissions": ["allow-save-cred", "allow-get-creds", "allow-visit"]
+}

@@ -1,0 +1,10 @@
+{
+  "identifier": "main-ui",
+  "windows": ["main"],
+  "webviews": ["ui"],
+  "permissions": [
+    "core:default",
+    "allow-navigate", "allow-nav-action", "allow-set-left", "allow-bm-list", "allow-bm-toggle",
+    "allow-hist-list", "allow-hist-clear", "allow-cred-list", "allow-cred-delete"
+  ]
+}

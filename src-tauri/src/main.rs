@@ -1,0 +1,149 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+use aes_gcm::{aead::{Aead, AeadCore, KeyInit, OsRng}, Aes256Gcm, Nonce};
+use serde::{Deserialize, Serialize};
+use std::{fs, path::PathBuf, sync::Mutex, time::{SystemTime, UNIX_EPOCH}};
+use tauri::{webview::WebviewBuilder, window::WindowBuilder, AppHandle, Emitter, LogicalPosition,
+    LogicalSize, Manager, State, Webview, WebviewUrl, WindowEvent};
+
+const TOP: f64 = 56.0;
+struct Left(Mutex<f64>);
+
+#[derive(Serialize, Deserialize, Clone)]
+struct Item { url: String, title: String, #[serde(default)] ts: u64 }
+#[derive(Serialize, Deserialize, Clone)]
+struct Cred { host: String, user: String, pw: Vec<u8> }
+
+fn dir(a: &AppHandle) -> PathBuf {
+    let d = a.path().app_data_dir().unwrap();
+    fs::create_dir_all(&d).ok();
+    d
+}
+fn load<T: for<'a> Deserialize<'a> + Default>(a: &AppHandle, n: &str) -> T {
+    fs::read(dir(a).join(n)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+fn save<T: Serialize>(a: &AppHandle, n: &str, v: &T) {
+    fs::write(dir(a).join(n), serde_json::to_vec(v).unwrap()).ok();
+}
+fn host(w: &Webview) -> String {
+    w.url().ok().and_then(|u| u.host_str().map(String::from)).unwrap_or_default()
+}
+fn cipher() -> Aes256Gcm {
+    let e = keyring::Entry::new("glassbrowser", "master").unwrap();
+    let key: Vec<u8> = match e.get_password() {
+        Ok(h) => (0..h.len() / 2).map(|i| u8::from_str_radix(&h[2 * i..2 * i + 2], 16).unwrap()).collect(),
+        Err(_) => {
+            let k = Aes256Gcm::generate_key(OsRng);
+            e.set_password(&k.iter().map(|b| format!("{b:02x}")).collect::<String>()).unwrap();
+            k.to_vec()
+        }
+    };
+    Aes256Gcm::new_from_slice(&key).unwrap()
+}
+fn relayout(a: &AppHandle) -> Option<()> {
+    let w = a.get_window("main")?;
+    let s = w.inner_size().ok()?.to_logical::<f64>(w.scale_factor().ok()?);
+    let l = *a.state::<Left>().0.lock().unwrap();
+    a.get_webview("ui")?.set_size(LogicalSize::new(s.width, s.height)).ok()?;
+    let c = a.get_webview("content")?;
+    c.set_position(LogicalPosition::new(l, TOP)).ok()?;
+    c.set_size(LogicalSize::new((s.width - l).max(1.0), (s.height - TOP).max(1.0))).ok()
+}
+
+#[tauri::command]
+fn navigate(app: AppHandle, url: String) -> Result<(), String> {
+    let u = url.parse().map_err(|e| format!("{e}"))?;
+    app.get_webview("content").ok_or("no view")?.navigate(u).map_err(|e| e.to_string())
+}
+#[tauri::command]
+fn nav_action(app: AppHandle, action: String) {
+    let js = match action.as_str() { "back" => "history.back()", "forward" => "history.forward()", _ => "location.reload()" };
+    if let Some(c) = app.get_webview("content") { c.eval(js).ok(); }
+}
+#[tauri::command]
+fn set_left(app: AppHandle, left: f64, st: State<Left>) { *st.0.lock().unwrap() = left; relayout(&app); }
+
+#[tauri::command]
+fn bm_list(app: AppHandle) -> Vec<Item> { load(&app, "bookmarks.json") }
+#[tauri::command]
+fn bm_toggle(app: AppHandle, url: String, title: String) -> bool {
+    let mut v: Vec<Item> = load(&app, "bookmarks.json");
+    let had = v.len();
+    v.retain(|i| i.url != url);
+    let added = v.len() == had;
+    if added { v.insert(0, Item { url, title, ts: 0 }); }
+    save(&app, "bookmarks.json", &v);
+    added
+}
+#[tauri::command]
+fn hist_list(app: AppHandle) -> Vec<Item> { load(&app, "history.json") }
+#[tauri::command]
+fn hist_clear(app: AppHandle) { save(&app, "history.json", &Vec::<Item>::new()); }
+
+#[tauri::command]
+fn visit(app: AppHandle, webview: Webview, title: String) {
+    if webview.label() != "content" { return; }
+    let url = match webview.url() { Ok(u) => u.to_string(), Err(_) => return };
+    let ts = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let mut v: Vec<Item> = load(&app, "history.json");
+    if v.first().map(|i| i.url != url).unwrap_or(true) {
+        v.insert(0, Item { url: url.clone(), title: title.clone(), ts });
+        v.truncate(2000);
+        save(&app, "history.json", &v);
+    }
+    app.emit_to("ui", "nav", serde_json::json!({ "url": url, "title": title })).ok();
+}
+
+#[tauri::command]
+fn save_cred(app: AppHandle, webview: Webview, user: String, pw: String) {
+    if webview.label() != "content" { return; }
+    let (h, c) = (host(&webview), cipher());
+    let n = Aes256Gcm::generate_nonce(&mut OsRng);
+    let mut blob = n.to_vec();
+    blob.extend(c.encrypt(&n, pw.as_bytes()).unwrap());
+    let mut v: Vec<Cred> = load(&app, "creds.json");
+    v.retain(|x| !(x.host == h && x.user == user));
+    v.push(Cred { host: h, user, pw: blob });
+    save(&app, "creds.json", &v);
+}
+#[tauri::command]
+fn get_creds(app: AppHandle, webview: Webview) -> Vec<(String, String)> {
+    if webview.label() != "content" { return vec![]; }
+    let (h, c) = (host(&webview), cipher());
+    load::<Vec<Cred>>(&app, "creds.json").into_iter().filter(|x| x.host == h && x.pw.len() > 12)
+        .filter_map(|x| {
+            let (n, ct) = x.pw.split_at(12);
+            let p = String::from_utf8(c.decrypt(Nonce::from_slice(n), ct).ok()?).ok()?;
+            Some((x.user, p))
+        }).collect()
+}
+#[tauri::command]
+fn cred_list(app: AppHandle) -> Vec<(String, String)> {
+    load::<Vec<Cred>>(&app, "creds.json").into_iter().map(|c| (c.host, c.user)).collect()
+}
+#[tauri::command]
+fn cred_delete(app: AppHandle, host: String, user: String) {
+    let mut v: Vec<Cred> = load(&app, "creds.json");
+    v.retain(|x| !(x.host == host && x.user == user));
+    save(&app, "creds.json", &v);
+}
+
+fn main() {
+    tauri::Builder::default()
+        .manage(Left(Mutex::new(0.0)))
+        .invoke_handler(tauri::generate_handler![navigate, nav_action, set_left, bm_list, bm_toggle,
+            hist_list, hist_clear, cred_list, cred_delete, save_cred, get_creds, visit])
+        .setup(|app| {
+            let w = WindowBuilder::new(app, "main").title("Glass Browser").inner_size(1200., 800.).build()?;
+            w.add_child(WebviewBuilder::new("ui", WebviewUrl::App("index.html".into())),
+                LogicalPosition::new(0., 0.), LogicalSize::new(1200., 800.))?;
+            w.add_child(
+                WebviewBuilder::new("content", WebviewUrl::External("https://www.google.com".parse().unwrap()))
+                    .initialization_script(include_str!("inject.js")),
+                LogicalPosition::new(0., TOP), LogicalSize::new(1200., 800. - TOP))?;
+            let h = app.handle().clone();
+            w.on_window_event(move |e| if let WindowEvent::Resized(_) = e { relayout(&h); });
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("error");
+}

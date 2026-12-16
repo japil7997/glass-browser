@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><title>Glass Browser</title>
+<style>
+:root{--g:rgba(255,255,255,.14);--b:rgba(255,255,255,.28);--t:#fff}
+*{box-sizing:border-box;margin:0;font-family:system-ui,'Malgun Gothic',sans-serif}
+html,body{height:100%;overflow:hidden;color:var(--t);
+ background:radial-gradient(circle at 15% 20%,#7c3aed 0,transparent 45%),radial-gradient(circle at 85% 80%,#06b6d4 0,transparent 45%),#0f172a}
+#bar{height:56px;display:flex;gap:8px;align-items:center;padding:0 12px;background:var(--g);
+ backdrop-filter:blur(24px) saturate(160%);-webkit-backdrop-filter:blur(24px) saturate(160%);border-bottom:1px solid var(--b);position:relative}
+button{background:var(--g);border:1px solid var(--b);color:var(--t);border-radius:10px;width:36px;height:34px;cursor:pointer;font-size:15px}
+button:hover{background:rgba(255,255,255,.28)}
+#url{flex:1;height:36px;border-radius:18px;border:1px solid var(--b);background:rgba(255,255,255,.12);color:var(--t);padding:0 16px;outline:none;font-size:14px}
+#url:focus{background:rgba(255,255,255,.22)}
+#panel{position:fixed;left:0;top:56px;bottom:0;width:320px;display:none;flex-direction:column;
+ background:var(--g);backdrop-filter:blur(28px);-webkit-backdrop-filter:blur(28px);border-right:1px solid var(--b)}
+#tabs{display:flex;gap:6px;padding:10px}
+#tabs button{flex:1;width:auto;font-size:13px}
+#tabs button.on{background:rgba(255,255,255,.35)}
+#list{flex:1;overflow:auto;padding:0 10px 10px}
+.it{display:flex;align-items:center;gap:6px;padding:8px 10px;margin-bottom:6px;border-radius:12px;background:rgba(255,255,255,.1);border:1px solid var(--b);cursor:pointer}
+.it:hover{background:rgba(255,255,255,.22)}
+.it div{flex:1;min-width:0}.it b,.it small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.it small{opacity:.7;font-size:11px}.it i{opacity:.7;font-style:normal;padding:2px 6px}
+.clr{margin:0 10px 10px;width:auto;font-size:12px}
+</style></head><body>
+<div id="bar">
+ <button id="bk" title="뒤로">◀</button><button id="fw" title="앞으로">▶</button><button id="rl" title="새로고침">⟳</button>
+ <input id="url" placeholder="검색 또는 주소 입력" spellcheck="false">
+ <button id="star" title="북마크">☆</button><button id="menu" title="패널">☰</button>
+</div>
+<div id="panel"><div id="tabs">
+ <button data-t="bm" class="on">북마크</button><button data-t="hist">기록</button><button data-t="pw">비밀번호</button></div>
+ <div id="list"></div><button class="clr" id="clr">기록 모두 삭제</button></div>
+<script>
+const {invoke}=window.__TAURI__.core,{listen}=window.__TAURI__.event;
+const $=s=>document.querySelector(s),url=$('#url'),esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let cur={url:'',title:''},tab='bm',open=false;
+const go=v=>{v=v.trim();if(!v)return;
+ if(!/^https?:\/\//i.test(v))v=(/^[^\s]+\.[^\s]+$/.test(v)||/^localhost/.test(v))?'https://'+v:'https://www.google.com/search?q='+encodeURIComponent(v);
+ invoke('navigate',{url:v}).catch(e=>alert(e))};
+url.onkeydown=e=>e.key==='Enter'&&go(url.value);
+$('#bk').onclick=()=>invoke('nav_action',{action:'back'});
+$('#fw').onclick=()=>invoke('nav_action',{action:'forward'});
+$('#rl').onclick=()=>invoke('nav_action',{action:'reload'});
+$('#star').onclick=async()=>{if(!cur.url)return;await invoke('bm_toggle',cur);star();render()};
+$('#menu').onclick=()=>{open=!open;$('#panel').style.display=open?'flex':'none';invoke('set_left',{left:open?320:0});render()};
+document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>{tab=b.dataset.t;document.querySelectorAll('#tabs button').forEach(x=>x.classList.toggle('on',x===b));render()});
+$('#clr').onclick=async()=>{await invoke('hist_clear');render()};
+async function star(){const l=await invoke('bm_list');$('#star').textContent=l.some(i=>i.url===cur.url)?'★':'☆'}
+async function render(){if(!open)return;const L=$('#list');$('#clr').style.display=tab==='hist'?'block':'none';
+ if(tab==='pw'){const l=await invoke('cred_list');
+  L.innerHTML=l.map((c,i)=>`<div class="it"><div><b>${esc(c.host||c[0])}</b><small>${esc(c[1])}</small></div><i data-i="${i}">✕</i></div>`).join('')||'<small>저장된 계정 없음</small>';
+  L.querySelectorAll('i').forEach(x=>x.onclick=async()=>{const c=l[x.dataset.i];await invoke('cred_delete',{host:c[0],user:c[1]});render()});return}
+ const l=await invoke(tab==='bm'?'bm_list':'hist_list');
+ L.innerHTML=l.map((c,i)=>`<div class="it" data-i="${i}"><div><b>${esc(c.title||c.url)}</b><small>${esc(c.url)}</small></div>${tab==='bm'?'<i>✕</i>':''}</div>`).join('')||'<small>비어 있음</small>';
+ L.querySelectorAll('.it').forEach(x=>x.onclick=async e=>{const c=l[x.dataset.i];
+  if(e.target.tagName==='I'){await invoke('bm_toggle',c);star();render()}else go(c.url)})}
+listen('nav',e=>{cur=e.payload;url.value=cur.url;star();render()});
+</script></body></html>
