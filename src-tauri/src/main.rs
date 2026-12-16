@@ -167,7 +167,8 @@ fn dl(a: &AppHandle, ev: DownloadEvent) {
 }
 fn new_tab(a: &AppHandle, url: &str) -> Result<String, String> {
     let w = a.get_window("main").ok_or("no window")?;
-    let id = { let mut n = a.state::<Tabs>().n.lock().unwrap(); *n += 1; format!("tab-{n}") };
+    let tabs = a.state::<Tabs>();
+    let id = { let mut n = tabs.n.lock().unwrap(); *n += 1; format!("tab-{n}") };
     let s = w.inner_size().map_err(|e| e.to_string())?.to_logical::<f64>(w.scale_factor().map_err(|e| e.to_string())?);
     let l = *a.state::<Left>().0.lock().unwrap();
     let u = url.parse().map_err(|e| format!("{e}"))?;
