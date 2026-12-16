@@ -18,4 +18,8 @@
     const u = f.querySelector('input[type=text],input[type=email],input:not([type]):not([type=hidden])');
     if (confirm('이 계정 정보를 저장할까요?')) inv('save_cred', { user: u ? u.value : '', pw: pw.value });
   }, true);
+  document.addEventListener('click', e => {
+    const a = e.target.closest && e.target.closest('a[target=_blank]');
+    if (a && a.href) { e.preventDefault(); inv('tab_new', { url: a.href }); }
+  }, true);
 })();

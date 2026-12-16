@@ -18,4 +18,10 @@ Rust(rustup), Node.js. Windows는 WebView2(기본 내장), Linux는 webkit2gtk-4
 - src-tauri/capabilities : 권한. 외부 사이트(remote.json)는 save_cred/get_creds/visit 만 호출 가능
 
 ## 다음 작업 아이디어
-탭, 다운로드, 비밀번호 내보내기, 마스터 비밀번호, 시크릿 모드
+비밀번호 내보내기, 마스터 비밀번호, 시크릿 모드, 단축키(Ctrl+T/W)
+
+## Windows 실행파일
+- GitHub에 push하면 Actions(`build-windows`)가 빌드 → Actions 탭의 Artifacts에서 `GlassBrowser-windows` 다운로드
+  - `glass-browser.exe` : 설치 없이 실행(포터블), `*-setup.exe` / `.msi` : 설치 파일
+- 로컬(Windows)에서는 `npm install && npm run icon && npm run build`
+- 다운로드 파일은 OS 기본 다운로드 폴더에 저장됩니다.

@@ -11,7 +11,7 @@ button{background:var(--g);border:1px solid var(--b);color:var(--t);border-radiu
 button:hover{background:rgba(255,255,255,.28)}
 #url{flex:1;height:36px;border-radius:18px;border:1px solid var(--b);background:rgba(255,255,255,.12);color:var(--t);padding:0 16px;outline:none;font-size:14px}
 #url:focus{background:rgba(255,255,255,.22)}
-#panel{position:fixed;left:0;top:56px;bottom:0;width:320px;display:none;flex-direction:column;
+#panel{position:fixed;left:0;top:92px;bottom:0;width:320px;display:none;flex-direction:column;
  background:var(--g);backdrop-filter:blur(28px);-webkit-backdrop-filter:blur(28px);border-right:1px solid var(--b)}
 #tabs{display:flex;gap:6px;padding:10px}
 #tabs button{flex:1;width:auto;font-size:13px}
@@ -22,19 +22,32 @@ button:hover{background:rgba(255,255,255,.28)}
 .it div{flex:1;min-width:0}.it b,.it small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .it small{opacity:.7;font-size:11px}.it i{opacity:.7;font-style:normal;padding:2px 6px}
 .clr{margin:0 10px 10px;width:auto;font-size:12px}
+#tabbar{height:36px;display:flex;gap:4px;align-items:flex-end;padding:4px 8px 0;background:var(--g);backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px)}
+.tab{display:flex;align-items:center;gap:6px;max-width:200px;min-width:90px;flex:1;padding:6px 10px;border-radius:10px 10px 0 0;background:rgba(255,255,255,.08);font-size:12px;cursor:pointer}
+.tab.on{background:rgba(255,255,255,.3)}.tab span{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.tab i{font-style:normal;opacity:.7}
+#tabbar button{width:30px;height:26px}
 </style></head><body>
+<div id="tabbar"></div>
 <div id="bar">
  <button id="bk" title="뒤로">◀</button><button id="fw" title="앞으로">▶</button><button id="rl" title="새로고침">⟳</button>
  <input id="url" placeholder="검색 또는 주소 입력" spellcheck="false">
  <button id="star" title="북마크">☆</button><button id="menu" title="패널">☰</button>
 </div>
 <div id="panel"><div id="tabs">
- <button data-t="bm" class="on">북마크</button><button data-t="hist">기록</button><button data-t="pw">비밀번호</button></div>
+ <button data-t="bm" class="on">북마크</button><button data-t="hist">기록</button><button data-t="pw">비밀번호</button><button data-t="dl">다운로드</button></div>
  <div id="list"></div><button class="clr" id="clr">기록 모두 삭제</button></div>
 <script>
 const {invoke}=window.__TAURI__.core,{listen}=window.__TAURI__.event;
 const $=s=>document.querySelector(s),url=$('#url'),esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-let cur={url:'',title:''},tab='bm',open=false;
+let tabs=[{id:'tab-1',title:'새 탭',url:''}],active='tab-1',tab='bm',open=false;
+const cur=()=>tabs.find(t=>t.id===active)||{url:'',title:''};
+function drawTabs(){const T=$('#tabbar');T.innerHTML=tabs.map(t=>`<div class="tab${t.id===active?' on':''}" data-id="${t.id}"><span>${esc(t.title||t.url||'새 탭')}</span><i>✕</i></div>`).join('')+'<button id="nt">＋</button>';
+ T.querySelectorAll('.tab').forEach(x=>x.onclick=e=>e.target.tagName==='I'?closeTab(x.dataset.id):switchTab(x.dataset.id));$('#nt').onclick=()=>addTab()}
+const addTab=u=>invoke('tab_new',{url:u||null});
+function switchTab(id){active=id;invoke('tab_switch',{id});sync()}
+function closeTab(id){const i=tabs.findIndex(t=>t.id===id);invoke('tab_close',{id});tabs.splice(i,1);
+ if(!tabs.length)return addTab();if(active===id)switchTab(tabs[Math.max(0,i-1)].id);else sync()}
+function sync(){url.value=cur().url;drawTabs();star();render()}
 const go=v=>{v=v.trim();if(!v)return;
  if(!/^https?:\/\//i.test(v))v=(/^[^\s]+\.[^\s]+$/.test(v)||/^localhost/.test(v))?'https://'+v:'https://www.google.com/search?q='+encodeURIComponent(v);
  invoke('navigate',{url:v}).catch(e=>alert(e))};
@@ -42,12 +55,13 @@ url.onkeydown=e=>e.key==='Enter'&&go(url.value);
 $('#bk').onclick=()=>invoke('nav_action',{action:'back'});
 $('#fw').onclick=()=>invoke('nav_action',{action:'forward'});
 $('#rl').onclick=()=>invoke('nav_action',{action:'reload'});
-$('#star').onclick=async()=>{if(!cur.url)return;await invoke('bm_toggle',cur);star();render()};
+$('#star').onclick=async()=>{const c=cur();if(!c.url)return;await invoke('bm_toggle',{url:c.url,title:c.title});star();render()};
 $('#menu').onclick=()=>{open=!open;$('#panel').style.display=open?'flex':'none';invoke('set_left',{left:open?320:0});render()};
 document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>{tab=b.dataset.t;document.querySelectorAll('#tabs button').forEach(x=>x.classList.toggle('on',x===b));render()});
 $('#clr').onclick=async()=>{await invoke('hist_clear');render()};
-async function star(){const l=await invoke('bm_list');$('#star').textContent=l.some(i=>i.url===cur.url)?'★':'☆'}
+async function star(){const l=await invoke('bm_list');$('#star').textContent=l.some(i=>i.url===cur().url)?'★':'☆'}
 async function render(){if(!open)return;const L=$('#list');$('#clr').style.display=tab==='hist'?'block':'none';
+ if(tab==='dl'){const l=await invoke('dl_list');L.innerHTML=l.map(d=>`<div class="it"><div><b>${esc(d.name)}</b><small>${d.ok?'완료':'진행중/실패'} · ${esc(d.path)}</small></div></div>`).join('')||'<small>다운로드 없음</small>';return}
  if(tab==='pw'){const l=await invoke('cred_list');
   L.innerHTML=l.map((c,i)=>`<div class="it"><div><b>${esc(c.host||c[0])}</b><small>${esc(c[1])}</small></div><i data-i="${i}">✕</i></div>`).join('')||'<small>저장된 계정 없음</small>';
   L.querySelectorAll('i').forEach(x=>x.onclick=async()=>{const c=l[x.dataset.i];await invoke('cred_delete',{host:c[0],user:c[1]});render()});return}
@@ -55,5 +69,7 @@ async function render(){if(!open)return;const L=$('#list');$('#clr').style.displ
  L.innerHTML=l.map((c,i)=>`<div class="it" data-i="${i}"><div><b>${esc(c.title||c.url)}</b><small>${esc(c.url)}</small></div>${tab==='bm'?'<i>✕</i>':''}</div>`).join('')||'<small>비어 있음</small>';
  L.querySelectorAll('.it').forEach(x=>x.onclick=async e=>{const c=l[x.dataset.i];
   if(e.target.tagName==='I'){await invoke('bm_toggle',c);star();render()}else go(c.url)})}
-listen('nav',e=>{cur=e.payload;url.value=cur.url;star();render()});
+listen('nav',e=>{const p=e.payload,t=tabs.find(t=>t.id===p.id);if(t){t.url=p.url;t.title=p.title}drawTabs();if(p.id===active){url.value=p.url;star();render()}});
+listen('tab',e=>{if(!tabs.some(t=>t.id===e.payload)){tabs.push({id:e.payload,title:'새 탭',url:''});active=e.payload;sync()}});
+listen('dl',()=>tab==='dl'&&render());drawTabs();
 </script></body></html>

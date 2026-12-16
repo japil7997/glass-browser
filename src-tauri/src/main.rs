@@ -2,11 +2,14 @@
 use aes_gcm::{aead::{Aead, AeadCore, KeyInit, OsRng}, Aes256Gcm, Nonce};
 use serde::{Deserialize, Serialize};
 use std::{fs, path::PathBuf, sync::Mutex, time::{SystemTime, UNIX_EPOCH}};
-use tauri::{webview::WebviewBuilder, window::WindowBuilder, AppHandle, Emitter, LogicalPosition,
+use tauri::{webview::{DownloadEvent, WebviewBuilder}, window::WindowBuilder, AppHandle, Emitter, LogicalPosition,
     LogicalSize, Manager, State, Webview, WebviewUrl, WindowEvent};
 
-const TOP: f64 = 56.0;
+const TOP: f64 = 92.0;
 struct Left(Mutex<f64>);
+struct Tabs { active: Mutex<String>, n: Mutex<u32> }
+#[derive(Serialize, Deserialize, Clone)]
+struct Dl { name: String, path: String, ok: bool }
 
 #[derive(Serialize, Deserialize, Clone)]
 struct Item { url: String, title: String, #[serde(default)] ts: u64 }
@@ -44,20 +47,28 @@ fn relayout(a: &AppHandle) -> Option<()> {
     let s = w.inner_size().ok()?.to_logical::<f64>(w.scale_factor().ok()?);
     let l = *a.state::<Left>().0.lock().unwrap();
     a.get_webview("ui")?.set_size(LogicalSize::new(s.width, s.height)).ok()?;
-    let c = a.get_webview("content")?;
-    c.set_position(LogicalPosition::new(l, TOP)).ok()?;
-    c.set_size(LogicalSize::new((s.width - l).max(1.0), (s.height - TOP).max(1.0))).ok()
+    for (k, c) in a.webviews() {
+        if k.starts_with("tab-") {
+            c.set_position(LogicalPosition::new(l, TOP)).ok();
+            c.set_size(LogicalSize::new((s.width - l).max(1.0), (s.height - TOP).max(1.0))).ok();
+        }
+    }
+    Some(())
+}
+fn active(a: &AppHandle) -> Option<Webview> {
+    let id = a.state::<Tabs>().active.lock().unwrap().clone();
+    a.get_webview(&id)
 }
 
 #[tauri::command]
 fn navigate(app: AppHandle, url: String) -> Result<(), String> {
     let u = url.parse().map_err(|e| format!("{e}"))?;
-    app.get_webview("content").ok_or("no view")?.navigate(u).map_err(|e| e.to_string())
+    active(&app).ok_or("no view")?.navigate(u).map_err(|e| e.to_string())
 }
 #[tauri::command]
 fn nav_action(app: AppHandle, action: String) {
     let js = match action.as_str() { "back" => "history.back()", "forward" => "history.forward()", _ => "location.reload()" };
-    if let Some(c) = app.get_webview("content") { c.eval(js).ok(); }
+    if let Some(c) = active(&app) { c.eval(js).ok(); }
 }
 #[tauri::command]
 fn set_left(app: AppHandle, left: f64, st: State<Left>) { *st.0.lock().unwrap() = left; relayout(&app); }
@@ -81,7 +92,7 @@ fn hist_clear(app: AppHandle) { save(&app, "history.json", &Vec::<Item>::new());
 
 #[tauri::command]
 fn visit(app: AppHandle, webview: Webview, title: String) {
-    if webview.label() != "content" { return; }
+    if !webview.label().starts_with("tab-") { return; }
     let url = match webview.url() { Ok(u) => u.to_string(), Err(_) => return };
     let ts = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let mut v: Vec<Item> = load(&app, "history.json");
@@ -90,12 +101,12 @@ fn visit(app: AppHandle, webview: Webview, title: String) {
         v.truncate(2000);
         save(&app, "history.json", &v);
     }
-    app.emit_to("ui", "nav", serde_json::json!({ "url": url, "title": title })).ok();
+    app.emit_to("ui", "nav", serde_json::json!({ "id": webview.label(), "url": url, "title": title })).ok();
 }
 
 #[tauri::command]
 fn save_cred(app: AppHandle, webview: Webview, user: String, pw: String) {
-    if webview.label() != "content" { return; }
+    if !webview.label().starts_with("tab-") { return; }
     let (h, c) = (host(&webview), cipher());
     let n = Aes256Gcm::generate_nonce(&mut OsRng);
     let mut blob = n.to_vec();
@@ -107,7 +118,7 @@ fn save_cred(app: AppHandle, webview: Webview, user: String, pw: String) {
 }
 #[tauri::command]
 fn get_creds(app: AppHandle, webview: Webview) -> Vec<(String, String)> {
-    if webview.label() != "content" { return vec![]; }
+    if !webview.label().starts_with("tab-") { return vec![]; }
     let (h, c) = (host(&webview), cipher());
     load::<Vec<Cred>>(&app, "creds.json").into_iter().filter(|x| x.host == h && x.pw.len() > 12)
         .filter_map(|x| {
@@ -127,19 +138,81 @@ fn cred_delete(app: AppHandle, host: String, user: String) {
     save(&app, "creds.json", &v);
 }
 
+fn dl(a: &AppHandle, ev: DownloadEvent) {
+    match ev {
+        DownloadEvent::Requested { url, destination } => {
+            let name = destination.file_name().map(|s| s.to_string_lossy().to_string()).filter(|s| !s.is_empty())
+                .unwrap_or_else(|| url.path_segments().and_then(|s| s.last()).unwrap_or("download").to_string());
+            let d = a.path().download_dir().unwrap_or_else(|_| dir(a));
+            let mut p = d.join(&name);
+            let mut i = 1;
+            while p.exists() { p = d.join(format!("({i}) {name}")); i += 1; }
+            *destination = p.clone();
+            let mut v: Vec<Dl> = load(a, "downloads.json");
+            v.insert(0, Dl { name, path: p.to_string_lossy().into(), ok: false });
+            v.truncate(200);
+            save(a, "downloads.json", &v);
+        }
+        DownloadEvent::Finished { path, success, .. } => {
+            let mut v: Vec<Dl> = load(a, "downloads.json");
+            if let Some(p) = path {
+                let p = p.to_string_lossy().to_string();
+                for x in v.iter_mut().filter(|x| x.path == p) { x.ok = success; }
+                save(a, "downloads.json", &v);
+            }
+        }
+        _ => {}
+    }
+    a.emit_to("ui", "dl", ()).ok();
+}
+fn new_tab(a: &AppHandle, url: &str) -> Result<String, String> {
+    let w = a.get_window("main").ok_or("no window")?;
+    let id = { let mut n = a.state::<Tabs>().n.lock().unwrap(); *n += 1; format!("tab-{n}") };
+    let s = w.inner_size().map_err(|e| e.to_string())?.to_logical::<f64>(w.scale_factor().map_err(|e| e.to_string())?);
+    let l = *a.state::<Left>().0.lock().unwrap();
+    let u = url.parse().map_err(|e| format!("{e}"))?;
+    let h = a.clone();
+    w.add_child(
+        WebviewBuilder::new(&id, WebviewUrl::External(u))
+            .initialization_script(include_str!("inject.js"))
+            .on_download(move |_, ev| { dl(&h, ev); true }),
+        LogicalPosition::new(l, TOP),
+        LogicalSize::new((s.width - l).max(1.0), (s.height - TOP).max(1.0)),
+    ).map_err(|e| e.to_string())?;
+    tab_switch(a.clone(), id.clone());
+    a.emit_to("ui", "tab", id.clone()).ok();
+    Ok(id)
+}
+#[tauri::command]
+async fn tab_new(app: AppHandle, url: Option<String>) -> Result<String, String> {
+    new_tab(&app, &url.unwrap_or_else(|| "https://www.google.com".into()))
+}
+#[tauri::command]
+fn tab_switch(app: AppHandle, id: String) {
+    *app.state::<Tabs>().active.lock().unwrap() = id.clone();
+    for (k, w) in app.webviews() {
+        if k.starts_with("tab-") { if k == id { w.show().ok(); } else { w.hide().ok(); } }
+    }
+}
+#[tauri::command]
+fn tab_close(app: AppHandle, id: String) {
+    if id.starts_with("tab-") { if let Some(w) = app.get_webview(&id) { w.close().ok(); } }
+}
+#[tauri::command]
+fn dl_list(app: AppHandle) -> Vec<Dl> { load(&app, "downloads.json") }
+
 fn main() {
     tauri::Builder::default()
         .manage(Left(Mutex::new(0.0)))
+        .manage(Tabs { active: Mutex::new(String::new()), n: Mutex::new(0) })
         .invoke_handler(tauri::generate_handler![navigate, nav_action, set_left, bm_list, bm_toggle,
-            hist_list, hist_clear, cred_list, cred_delete, save_cred, get_creds, visit])
+            hist_list, hist_clear, cred_list, cred_delete, save_cred, get_creds, visit,
+            tab_new, tab_switch, tab_close, dl_list])
         .setup(|app| {
             let w = WindowBuilder::new(app, "main").title("Glass Browser").inner_size(1200., 800.).build()?;
             w.add_child(WebviewBuilder::new("ui", WebviewUrl::App("index.html".into())),
                 LogicalPosition::new(0., 0.), LogicalSize::new(1200., 800.))?;
-            w.add_child(
-                WebviewBuilder::new("content", WebviewUrl::External("https://www.google.com".parse().unwrap()))
-                    .initialization_script(include_str!("inject.js")),
-                LogicalPosition::new(0., TOP), LogicalSize::new(1200., 800. - TOP))?;
+            new_tab(app.handle(), "https://www.google.com")?;
             let h = app.handle().clone();
             w.on_window_event(move |e| if let WindowEvent::Resized(_) = e { relayout(&h); });
             Ok(())
