@@ -4,6 +4,7 @@ on:
   workflow_dispatch: {}
 permissions:
   contents: write
+  issues: write
 jobs:
   win:
     runs-on: windows-latest
@@ -16,7 +17,18 @@ jobs:
         with: { workspaces: src-tauri }
       - run: npm install
       - run: npx tauri icon app-icon.png
-      - run: npx tauri build
+      - name: Build
+        shell: bash
+        run: |
+          npx tauri build 2>&1 | tee build.log
+          test ${PIPESTATUS[0]} -eq 0
+      - name: Report errors
+        if: failure()
+        shell: bash
+        env: { GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
+        run: |
+          { grep -nE -A14 "^error" build.log | head -150; echo '-----TAIL-----'; tail -30 build.log; } > err.txt || true
+          gh issue create --title "build failed ${{ github.run_number }}" --body-file err.txt
       - uses: actions/upload-artifact@v4
         with:
           name: GlassBrowser-windows
