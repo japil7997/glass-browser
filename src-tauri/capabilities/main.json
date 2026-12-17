@@ -6,6 +6,6 @@
     "core:default",
     "allow-navigate", "allow-nav-action", "allow-set-left", "allow-bm-list", "allow-bm-toggle",
     "allow-hist-list", "allow-hist-clear", "allow-cred-list", "allow-cred-delete",
-    "allow-tab-new", "allow-tab-switch", "allow-tab-close", "allow-dl-list"
+    "allow-tab-new", "allow-tab-switch", "allow-tab-close", "allow-dl-list", "allow-focus-ui"
   ]
 }

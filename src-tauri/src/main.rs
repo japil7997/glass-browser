@@ -46,7 +46,7 @@ fn relayout(a: &AppHandle) -> Option<()> {
     let w = a.get_window("main")?;
     let s = w.inner_size().ok()?.to_logical::<f64>(w.scale_factor().ok()?);
     let l = *a.state::<Left>().0.lock().unwrap();
-    a.get_webview("ui")?.set_size(LogicalSize::new(s.width, s.height)).ok()?;
+    a.get_webview("ui")?.set_size(LogicalSize::new(s.width, if l > 0.0 { s.height } else { TOP })).ok()?;
     for (k, c) in a.webviews() {
         if k.starts_with("tab-") {
             c.set_position(LogicalPosition::new(l, TOP)).ok();
@@ -200,6 +200,8 @@ fn tab_close(app: AppHandle, id: String) {
     if id.starts_with("tab-") { if let Some(w) = app.get_webview(&id) { w.close().ok(); } }
 }
 #[tauri::command]
+fn focus_ui(app: AppHandle) { if let Some(w) = app.get_webview("ui") { w.set_focus().ok(); } }
+#[tauri::command]
 fn dl_list(app: AppHandle) -> Vec<Dl> { load(&app, "downloads.json") }
 
 fn main() {
@@ -208,12 +210,13 @@ fn main() {
         .manage(Tabs { active: Mutex::new(String::new()), n: Mutex::new(0) })
         .invoke_handler(tauri::generate_handler![navigate, nav_action, set_left, bm_list, bm_toggle,
             hist_list, hist_clear, cred_list, cred_delete, save_cred, get_creds, visit,
-            tab_new, tab_switch, tab_close, dl_list])
+            tab_new, tab_switch, tab_close, dl_list, focus_ui])
         .setup(|app| {
             let w = WindowBuilder::new(app, "main").title("Glass Browser").inner_size(1200., 800.).build()?;
             w.add_child(WebviewBuilder::new("ui", WebviewUrl::App("index.html".into())),
                 LogicalPosition::new(0., 0.), LogicalSize::new(1200., 800.))?;
             new_tab(app.handle(), "https://www.google.com")?;
+            let _ = relayout(app.handle());
             let h = app.handle().clone();
             w.on_window_event(move |e| if let WindowEvent::Resized(_) = e { relayout(&h); });
             Ok(())
