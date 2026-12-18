@@ -3,5 +3,5 @@
   "windows": ["main"],
   "webviews": ["tab-*"],
   "remote": { "urls": ["https://*", "http://*"] },
-  "permissions": ["allow-save-cred", "allow-get-creds", "allow-visit", "allow-tab-new"]
+  "permissions": ["allow-get-creds", "allow-visit", "allow-tab-new", "allow-pend-cred", "allow-pending-user", "allow-commit-pending", "allow-drop-pending"]
 }
