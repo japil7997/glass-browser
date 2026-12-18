@@ -2,7 +2,7 @@
 use aes_gcm::{aead::{Aead, AeadCore, KeyInit, OsRng}, Aes256Gcm, Nonce};
 use serde::{Deserialize, Serialize};
 use std::{fs, path::PathBuf, sync::Mutex, time::{SystemTime, UNIX_EPOCH}};
-use tauri::{webview::{DownloadEvent, WebviewBuilder}, window::WindowBuilder, AppHandle, Emitter, LogicalPosition,
+use tauri::{webview::{DownloadEvent, NewWindowResponse, WebviewBuilder}, window::WindowBuilder, AppHandle, Emitter, LogicalPosition,
     LogicalSize, Manager, State, Webview, WebviewUrl, WindowEvent};
 
 const TOP: f64 = 92.0;
@@ -165,7 +165,7 @@ fn dl(a: &AppHandle, ev: DownloadEvent) {
     }
     a.emit_to("ui", "dl", ()).ok();
 }
-fn new_tab(a: &AppHandle, url: &str) -> Result<String, String> {
+fn new_tab(a: &AppHandle, url: &str, activate: bool) -> Result<String, String> {
     let w = a.get_window("main").ok_or("no window")?;
     let tabs = a.state::<Tabs>();
     let id = { let mut n = tabs.n.lock().unwrap(); *n += 1; format!("tab-{n}") };
@@ -173,20 +173,26 @@ fn new_tab(a: &AppHandle, url: &str) -> Result<String, String> {
     let l = *a.state::<Left>().0.lock().unwrap();
     let u = url.parse().map_err(|e| format!("{e}"))?;
     let h = a.clone();
-    w.add_child(
+    let h2 = a.clone();
+    let wv = w.add_child(
         WebviewBuilder::new(&id, WebviewUrl::External(u))
             .initialization_script(include_str!("inject.js"))
-            .on_download(move |_, ev| { dl(&h, ev); true }),
+            .on_download(move |_, ev| { dl(&h, ev); true })
+            .on_new_window(move |nu, _| {
+                let (hh, s) = (h2.clone(), nu.to_string());
+                tauri::async_runtime::spawn(async move { let _ = new_tab(&hh, &s, false); });
+                NewWindowResponse::Deny
+            }),
         LogicalPosition::new(l, TOP),
         LogicalSize::new((s.width - l).max(1.0), (s.height - TOP).max(1.0)),
     ).map_err(|e| e.to_string())?;
-    tab_switch(a.clone(), id.clone());
-    a.emit_to("ui", "tab", id.clone()).ok();
+    if activate { tab_switch(a.clone(), id.clone()); } else { wv.hide().ok(); }
+    a.emit_to("ui", "tab", serde_json::json!({ "id": id, "activate": activate, "url": url })).ok();
     Ok(id)
 }
 #[tauri::command]
 async fn tab_new(app: AppHandle, url: Option<String>) -> Result<String, String> {
-    new_tab(&app, &url.unwrap_or_else(|| "https://www.google.com".into()))
+    new_tab(&app, &url.unwrap_or_else(|| "https://www.google.com".into()), true)
 }
 #[tauri::command]
 fn tab_switch(app: AppHandle, id: String) {
@@ -215,7 +221,7 @@ fn main() {
             let w = WindowBuilder::new(app, "main").title("Glass Browser").inner_size(1200., 800.).build()?;
             w.add_child(WebviewBuilder::new("ui", WebviewUrl::App("index.html".into())),
                 LogicalPosition::new(0., 0.), LogicalSize::new(1200., 800.))?;
-            new_tab(app.handle(), "https://www.google.com")?;
+            new_tab(app.handle(), "https://www.google.com", true)?;
             let _ = relayout(app.handle());
             let h = app.handle().clone();
             w.on_window_event(move |e| if let WindowEvent::Resized(_) = e { relayout(&h); });

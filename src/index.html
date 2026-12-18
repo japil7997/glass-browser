@@ -97,6 +97,6 @@ async function render(){if(!open)return;const L=$('#list');$('#clr').style.displ
  L.querySelectorAll('.it').forEach(x=>x.onclick=async e=>{const c=l[x.dataset.i];
   if(e.target.tagName==='I'){await invoke('bm_toggle',c);star();render()}else go(c.url)})}
 listen('nav',e=>{const p=e.payload,t=tabs.find(t=>t.id===p.id);if(t){t.url=p.url;t.title=p.title}drawTabs();if(p.id===active){setUrl(p.url);star();render()}});
-listen('tab',e=>{if(!tabs.some(t=>t.id===e.payload)){tabs.push({id:e.payload,title:'새 탭',url:''});active=e.payload;sync()}});
+listen('tab',e=>{const {id,activate,url:u}=e.payload;if(!tabs.some(t=>t.id===id)){tabs.push({id,title:'',url:u||''});if(activate)active=id;sync()}});
 listen('dl',()=>tab==='dl'&&render());drawTabs();
 </script></body></html>
