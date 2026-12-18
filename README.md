@@ -1,27 +1,38 @@
-# Glass Browser
-Tauri v2 기반 초경량 브라우저 (OS 내장 웹뷰 사용 → 설치 파일 수 MB).
-기능: 비밀번호 저장/자동입력(AES-256-GCM, 키는 OS 키체인), 방문기록, 북마크, 글래스모피즘 UI.
+<p align="center"><img src="docs/icon.png" width="120" alt="Glass Browser"></p>
+<h1 align="center">Glass Browser</h1>
+<p align="center">A tiny Safari-style browser for Windows — <b>under 5 MB</b>, built with Rust + Tauri 2.<br>5MB도 안 되는 사파리 스타일 초경량 브라우저 (Rust + Tauri)</p>
+<p align="center">
+  <a href="../../releases/latest"><b>⬇ Download / 다운로드</b></a> ·
+  <a href="LICENSE">MIT</a>
+</p>
 
-## 준비
-Rust(rustup), Node.js. Windows는 WebView2(기본 내장), Linux는 webkit2gtk-4.1 필요.
+## Features / 기능
+- 🗂 **Tabs** — new tab, switch, close; right-click → *open link in new window* opens a **background tab** (you stay on the current page)
+- ⭐ **Bookmarks** · 🕘 **History** · ⬇ **Downloads**
+- 🔑 **Password manager** — save & autofill; encrypted with AES-256-GCM, key stored in the OS keychain
+- 🍎 **Safari-like UI** — translucent toolbar, domain-only address bar, favicon tabs, sidebar, automatic dark mode
+- 🪶 **Tiny** — ~4.5 MB portable `.exe` (uses the system WebView2, no bundled Chromium)
 
-## 실행
-    npm install
-    npm run icon     # app-icon.png(1024x1024) 준비 후 1회
-    npm run dev
-    npm run build    # src-tauri/target/release/bundle/
+## Install / 설치 (Windows 10/11)
+Grab `GlassBrowser.exe` (portable) or the `-setup.exe` from **[Releases](../../releases/latest)**.
+Not code-signed yet, so SmartScreen may warn: *More info → Run anyway*.
 
-## 구조
-- src/index.html : UI 전체(툴바 + 사이드패널), 바닐라 JS
-- src-tauri/src/main.rs : 창/웹뷰 레이아웃, 데이터 저장, 명령(commands)
-- src-tauri/src/inject.js : 웹페이지에 주입되는 비밀번호 감지/자동입력 스크립트
-- src-tauri/capabilities : 권한. 외부 사이트(remote.json)는 save_cred/get_creds/visit 만 호출 가능
+## Build
+```
+npm install
+npm run icon      # once
+npm run dev       # or: npm run build
+```
+Requires Rust, Node.js and (on Windows) Visual Studio Build Tools. Pushing to `main` also builds the Windows exe on GitHub Actions.
 
-## 다음 작업 아이디어
-비밀번호 내보내기, 마스터 비밀번호, 시크릿 모드, 단축키(Ctrl+T/W)
+## Layout
+- `src/index.html` — whole UI (vanilla JS)
+- `src-tauri/src/main.rs` — window/tab layout, storage, commands
+- `src-tauri/src/inject.js` — password detection/autofill injected into pages
+- `src-tauri/capabilities` — remote pages may only call `save_cred`, `get_creds`, `visit`, `tab_new`
 
-## Windows 실행파일
-- GitHub에 push하면 Actions(`build-windows`)가 빌드 → Actions 탭의 Artifacts에서 `GlassBrowser-windows` 다운로드
-  - `glass-browser.exe` : 설치 없이 실행(포터블), `*-setup.exe` / `.msi` : 설치 파일
-- 로컬(Windows)에서는 `npm install && npm run icon && npm run build`
-- 다운로드 파일은 OS 기본 다운로드 폴더에 저장됩니다.
+## Status / 상태
+Early hobby project. No extensions, sync or master password yet — **don't rely on it for critical accounts**. Windows is the only tested target. Issues and PRs welcome!
+
+## Roadmap
+Keyboard shortcuts (Ctrl+T/W) · master password · private mode · password export · find-in-page
