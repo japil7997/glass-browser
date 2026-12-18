@@ -1,0 +1,30 @@
+name: build-ios
+on:
+  push: { branches: [main], paths: ['ios/**', '.github/workflows/build-ios.yml'] }
+  workflow_dispatch: {}
+permissions:
+  contents: write
+  issues: write
+jobs:
+  ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - name: Build unsigned IPA
+        working-directory: ios
+        run: |
+          xcodegen generate
+          xcodebuild -project GlassBrowser.xcodeproj -scheme GlassBrowser -sdk iphoneos -configuration Release -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build 2>&1 | tee build.log
+          test ${PIPESTATUS[0]} -eq 0
+          mkdir Payload && cp -R build/Build/Products/Release-iphoneos/GlassBrowser.app Payload/
+          zip -qr GlassBrowser.ipa Payload
+      - name: Report errors
+        if: failure()
+        env: { GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
+        run: |
+          { grep -nE -B1 -A6 "error:" ios/build.log | head -150; echo '-----TAIL-----'; tail -30 ios/build.log; } > err.txt || true
+          gh issue create --title "ios build failed ${{ github.run_number }}" --body-file err.txt
+      - name: Release
+        env: { GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
+        run: gh release create "ios-v0.1.${{ github.run_number }}" ios/GlassBrowser.ipa --latest=false --title "iOS (sideload) build ${{ github.run_number }}" --notes "Unsigned IPA. Install with AltStore or Sideloadly."

@@ -36,3 +36,6 @@ Early hobby project. No extensions, sync or master password yet — **don't rely
 
 ## Roadmap
 Keyboard shortcuts (Ctrl+T/W) · master password · private mode · password export · find-in-page
+
+## iOS (sideload)
+`ios/` contains a native SwiftUI + WKWebView version (tabs, bookmarks, history, downloads, Keychain passwords, 7 languages). The CI builds an **unsigned `.ipa`** (Releases → `ios-v…`). Install it with [AltStore](https://altstore.io) or [Sideloadly](https://sideloadly.io) using a free Apple ID (re-sign every 7 days).
